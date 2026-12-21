@@ -1661,19 +1661,6 @@ class YtMacroActivity : AppCompatActivity() {
         }
     }
 
-    private fun withDefaultHighQualityParam(url: String): String {
-        val trimmed = url.trim()
-        if (trimmed.isEmpty()) return trimmed
-        val lower = trimmed.lowercase()
-        val isYt = lower.contains("youtube.com") || lower.contains("youtu.be")
-        if (!isYt || lower.contains("vq=")) return trimmed
-        val hashIdx = trimmed.indexOf('#')
-        val base = if (hashIdx >= 0) trimmed.substring(0, hashIdx) else trimmed
-        val fragment = if (hashIdx >= 0) trimmed.substring(hashIdx) else ""
-        val sep = if (base.contains('?')) "&" else "?"
-        return "${base}${sep}vq=hd2160${fragment}"
-    }
-
     private fun startAutoMode() {
         if (autoModeRunning) {
             Toast.makeText(this, "الوضع التلقائي يعمل بالفعل", Toast.LENGTH_SHORT).show()
@@ -1701,9 +1688,6 @@ class YtMacroActivity : AppCompatActivity() {
         linkQueue = links
         linkQueueIndex = 0
         stopAutoBarBtn.visibility = View.VISIBLE
-        if (::youtubeWebView.isInitialized) {
-            youtubeWebView.evaluateJavascript(YoutubeAutoQuality.PRESEED_HIGH_QUALITY_SCRIPT, null)
-        }
         Toast.makeText(
             this,
             "بدأ الوضع التلقائي لـ ${links.size} رابط — الدقة الافتراضية أعلى جودة، ثم الوضع العريض والتصوير 🤖",
@@ -1734,7 +1718,7 @@ class YtMacroActivity : AppCompatActivity() {
         autoWatchdog?.let { mainHandler.removeCallbacks(it) }
         autoWatchdog = null
 
-        openYoutube(withDefaultHighQualityParam(item.url))
+        openYoutube(item.url)
     }
 
     private fun captureAutoModeAndAdvance(verifiedOk: Boolean, qualityLabel: String) {

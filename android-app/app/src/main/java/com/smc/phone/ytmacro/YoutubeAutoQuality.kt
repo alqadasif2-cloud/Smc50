@@ -10,13 +10,9 @@ object YoutubeAutoQuality {
     val PRESEED_HIGH_QUALITY_SCRIPT: String = """
         (function() {
             try {
+                var exp = Date.now() + 86400000;
                 var now = Date.now();
-                var exp = now + 2592000000;
-                var payload = JSON.stringify({
-                    data: JSON.stringify({ quality: 2160, previousQuality: 2160 }),
-                    expiration: exp,
-                    creation: now
-                });
+                var payload = JSON.stringify({ data: 'hd2160', expiration: exp, creation: now });
                 if (window.localStorage) {
                     window.localStorage.setItem('yt-player-quality', payload);
                 }
@@ -156,12 +152,7 @@ object YoutubeAutoQuality {
             }
 
             try {
-                var initNow = Date.now();
-                var initPayload = JSON.stringify({
-                    data: JSON.stringify({ quality: 2160, previousQuality: 2160 }),
-                    expiration: initNow + 2592000000,
-                    creation: initNow
-                });
+                var initPayload = JSON.stringify({ data: 'hd2160', expiration: Date.now() + 86400000, creation: Date.now() });
                 if (window.localStorage) window.localStorage.setItem('yt-player-quality', initPayload);
                 if (window.sessionStorage) window.sessionStorage.setItem('yt-player-quality', initPayload);
             } catch (e) {}
