@@ -355,7 +355,7 @@ class YtMacroActivity : AppCompatActivity() {
         loadSavedLinks()
         refreshLinksList()
 
-        val autoModeBtn = button("🤖 تشغيل الوضع التلقائي (أعلى دقة افتراضياً + عريض + لقطة لكل رابط)") {
+        val autoModeBtn = button("🤖 تشغيل الوضع التلقائي (عريض + أعلى دقة + لقطة لكل رابط)") {
             startAutoMode()
         }
         autoModeBtn.setBackgroundColor(Color.parseColor("#0F766E"))
@@ -1659,6 +1659,17 @@ class YtMacroActivity : AppCompatActivity() {
                 captureAutoModeAndAdvance(ok, label)
             }
         }
+
+        @JavascriptInterface
+        fun onWidescreenQualityReady(runId: Int, label: String, width: Int, height: Int) {
+            mainHandler.post {
+                if (!autoModeRunning || runId != autoRunId) return@post
+                val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
+                queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • تم رفع الدقة ($label) ✅ • إيقاف مؤقت والتصوير 📷..."
+                queueBadge.visibility = View.VISIBLE
+                pauseWidescreenFrameAndCapture(runId, true, label)
+            }
+        }
     }
 
     private fun startAutoMode() {
@@ -1690,7 +1701,7 @@ class YtMacroActivity : AppCompatActivity() {
         stopAutoBarBtn.visibility = View.VISIBLE
         Toast.makeText(
             this,
-            "بدأ الوضع التلقائي لـ ${links.size} رابط — الدقة الافتراضية أعلى جودة، ثم الوضع العريض والتصوير 🤖",
+            "بدأ الوضع التلقائي لـ ${links.size} رابط — فتح البث ← وضع عريض ← رفع لأعلى دقة ← تصوير 🤖",
             Toast.LENGTH_LONG
         ).show()
         runAutoStep()
@@ -1726,19 +1737,52 @@ class YtMacroActivity : AppCompatActivity() {
         autoRunId++
         val stepRunId = autoRunId
 
-        // 1) بعد جاهزية الفيديو/البث بالدقة الافتراضية العالية: إيقاف تشغيل الفيديو/البث أولاً
+        // 1) تكبير عرض الفيديو/البث إلى الوضع العريض أولاً مع إبقائه قيد التشغيل لرفع الدقة فعلياً
         val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
-        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • إيقاف تشغيل البث/الفيديو ⏸..."
+        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • تكبير للوضع العريض ⛶ ثم رفع الدقة..."
         queueBadge.visibility = View.VISIBLE
+        enterAutoWidescreen(keepPaused = false)
 
-        val pauseFirstJs = """
+        mainHandler.postDelayed({
+            if (!autoModeRunning || autoRunId != stepRunId) return@postDelayed
+            waitForWidescreenThenRaiseQuality(stepRunId, attempt = 0)
+        }, 800L)
+    }
+
+    private fun waitForWidescreenThenRaiseQuality(stepRunId: Int, attempt: Int) {
+        if (!autoModeRunning || autoRunId != stepRunId) return
+        val windowIsLandscape = rootFrame.width > rootFrame.height
+        if (!windowIsLandscape && attempt < 5) {
+            if (attempt % 2 == 1) {
+                enterAutoWidescreen(keepPaused = false)
+            }
+            mainHandler.postDelayed({
+                waitForWidescreenThenRaiseQuality(stepRunId, attempt + 1)
+            }, 350L)
+            return
+        }
+        val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
+        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • رفع دقة البث لأعلى جودة في الوضع العريض..."
+        queueBadge.visibility = View.VISIBLE
+        youtubeWebView.evaluateJavascript(YoutubeAutoQuality.buildRaiseQualityScript(stepRunId), null)
+    }
+
+    private fun pauseWidescreenFrameAndCapture(
+        stepRunId: Int,
+        verifiedOk: Boolean,
+        qualityLabel: String
+    ) {
+        if (!autoModeRunning || autoRunId != stepRunId) return
+
+        // 2) بعد ثبات أعلى دقة في الوضع العريض: إيقاف البث مؤقتاً وإخفاء القوائم قبل التصوير
+        val pauseJs = """
             (function() {
                 try {
                     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
                     var v = document.querySelector('video.html5-main-video') || document.querySelector('video');
                     if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
                     if (v && !v.paused && typeof v.pause === 'function') v.pause();
-                    var overlays = document.querySelectorAll('.ytp-pause-overlay, .ytp-bezel, .ytp-chrome-bottom, .ytp-gradient-bottom, .ytp-large-play-button, .player-controls-content');
+                    var overlays = document.querySelectorAll('.ytp-pause-overlay, .ytp-bezel, .ytp-chrome-bottom, .ytp-gradient-bottom, .ytp-large-play-button, .player-controls-content, ytm-bottom-sheet-renderer, .ytp-settings-menu');
                     for (var i = 0; i < overlays.length; i++) {
                         overlays[i].style.opacity = '0';
                     }
@@ -1749,27 +1793,17 @@ class YtMacroActivity : AppCompatActivity() {
             })();
         """.trimIndent()
 
-        youtubeWebView.evaluateJavascript(pauseFirstJs) {
+        youtubeWebView.evaluateJavascript(pauseJs) {
             if (!autoModeRunning || autoRunId != stepRunId) return@evaluateJavascript
-
-            // 2) بعد الإيقاف المؤقت: تعريض الفيديو/البث إلى الوضع العريض مع بقائه متوقفاً
             mainHandler.postDelayed({
                 if (!autoModeRunning || autoRunId != stepRunId) return@postDelayed
-                queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • تم الإيقاف ⏸ • تكبير للوضع العريض ⛶..."
-                queueBadge.visibility = View.VISIBLE
-                enterAutoWidescreen(keepPaused = true)
-
-                // 3) انتظار اكتمال الدوران ثم التحقق من ظهور الإطار المتوقف في الوضع العريض قبل الالتقاط
-                mainHandler.postDelayed({
-                    if (!autoModeRunning || autoRunId != stepRunId) return@postDelayed
-                    waitForWidescreenFrameAndCapture(
-                        stepRunId = stepRunId,
-                        verifiedOk = verifiedOk,
-                        qualityLabel = qualityLabel,
-                        attempt = 0,
-                        captureAttempt = 0
-                    )
-                }, 900L)
+                waitForWidescreenFrameAndCapture(
+                    stepRunId = stepRunId,
+                    verifiedOk = verifiedOk,
+                    qualityLabel = qualityLabel,
+                    attempt = 0,
+                    captureAttempt = 0
+                )
             }, 350L)
         }
     }
@@ -2009,7 +2043,7 @@ class YtMacroActivity : AppCompatActivity() {
         }
         if (::youtubeWebView.isInitialized) {
             youtubeWebView.evaluateJavascript(
-                "window.__ytAutoRunId = -1; if(window.__ytAutoTimer){clearInterval(window.__ytAutoTimer);window.__ytAutoTimer=null;}",
+                "window.__ytAutoRunId = -1; if(window.__ytAutoTimer){clearInterval(window.__ytAutoTimer);window.__ytAutoTimer=null;} window.__ytWideQualRunId = -1; if(window.__ytWideQualTimer){clearInterval(window.__ytWideQualTimer);window.__ytWideQualTimer=null;}",
                 null
             )
             if (completed) {
